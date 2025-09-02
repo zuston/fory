@@ -17,11 +17,12 @@
  */
 
 val foryVersion = "0.13.0-SNAPSHOT"
+val scala212Version = "2.12.20"
 val scala213Version = "2.13.15"
 ThisBuild / apacheSonatypeProjectProfile := "fory"
 version := foryVersion
 scalaVersion := scala213Version
-crossScalaVersions := Seq(scala213Version, "3.3.4")
+crossScalaVersions := Seq(scala212Version, scala213Version, "3.3.4")
 
 lazy val root = Project(id = "fory-scala", base = file("."))
   .settings(

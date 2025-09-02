@@ -24,7 +24,6 @@ import org.apache.fory.Fory;
 import org.apache.fory.serializer.JavaSerializer;
 import org.apache.fory.serializer.Serializer;
 import org.apache.fory.serializer.SerializerFactory;
-import scala.collection.generic.DefaultSerializable;
 
 import java.lang.reflect.Method;
 
@@ -34,12 +33,6 @@ import java.lang.reflect.Method;
 @SuppressWarnings({"rawtypes", "unchecked"})
 public class ScalaDispatcher implements SerializerFactory {
 
-  /**
-   * Get Serializer for scala type.
-   *
-   * @see DefaultSerializable
-   * @see scala.collection.generic.DefaultSerializationProxy
-   */
   @Override
   public Serializer createSerializer(Fory fory, Class<?> clz) {
     // Many map/seq/set types doesn't extends DefaultSerializable.
@@ -54,9 +47,9 @@ public class ScalaDispatcher implements SerializerFactory {
     } else if (scala.collection.Iterable.class.isAssignableFrom(clz)) {
       return new ScalaCollectionSerializer(fory, clz);
     }
-    if (DefaultSerializable.class.isAssignableFrom(clz)) {
-      Method replaceMethod = JavaSerializer.getWriteReplaceMethod(clz);
-      Preconditions.checkNotNull(replaceMethod);
+
+    Method replaceMethod = JavaSerializer.getWriteReplaceMethod(clz);
+    if (replaceMethod != null) {
       return new ScalaCollectionSerializer(fory, clz);
     }
     return null;

@@ -34,25 +34,20 @@ import static org.apache.fory.serializer.scala.ToFactorySerializers.MapToFactory
 public class ScalaSerializers {
 
   public static void registerSerializers(ThreadSafeFory fory) {
-    AbstractThreadSafeFory threadSafeFory = (AbstractThreadSafeFory) fory;
-    threadSafeFory.registerCallback(ScalaSerializers::registerSerializers);
+    registerSerializers((AbstractThreadSafeFory) fory);
   }
 
   public static void registerSerializers(Fory fory) {
     ClassResolver resolver = setSerializerFactory(fory);
 
-    resolver.registerSerializer(IterableToFactoryClass, new ToFactorySerializers.IterableToFactorySerializer(fory));
-    resolver.registerSerializer(MapToFactoryClass, new ToFactorySerializers.MapToFactorySerializer(fory));
-
     // Seq
-    resolver.register(scala.collection.immutable.Seq.class);
-    resolver.register(scala.collection.immutable.Nil$.class);
+    resolver.register(scala.collection.immutable.List.class);
     resolver.register(scala.collection.immutable.List$.class);
-    resolver.register(scala.collection.immutable.$colon$colon.class);
-    // StrictOptimizedSeqFactory -> ... extends -> IterableFactory
+    resolver.register("scala.collection.immutable.$colon$colon");
+    resolver.register(scala.collection.immutable.Nil$.class);
+    resolver.register(scala.collection.immutable.Vector.class);
     resolver.register(scala.collection.immutable.Vector$.class);
-    resolver.register("scala.collection.immutable.VectorImpl");
-    resolver.register("scala.collection.immutable.Vector0");
+    resolver.register("scala.collection.immutable.Vector0$");
     resolver.register("scala.collection.immutable.Vector1");
     resolver.register("scala.collection.immutable.Vector2");
     resolver.register("scala.collection.immutable.Vector3");
@@ -61,14 +56,31 @@ public class ScalaSerializers {
     resolver.register("scala.collection.immutable.Vector6");
     resolver.register(scala.collection.immutable.Queue.class);
     resolver.register(scala.collection.immutable.Queue$.class);
-    resolver.register(scala.collection.immutable.LazyList.class);
-    resolver.register(scala.collection.immutable.LazyList$.class);
-    resolver.register(scala.collection.immutable.ArraySeq.class);
-    resolver.register(scala.collection.immutable.ArraySeq$.class);
+
+    try {
+      Class<?> lazyListClass = Class.forName("scala.collection.immutable.LazyList");
+      resolver.register(lazyListClass);
+      Class<?> lazyListCompanionClass = Class.forName("scala.collection.immutable.LazyList$");
+      resolver.register(lazyListCompanionClass);
+    } catch (ClassNotFoundException e) {
+      // Scala 2.12
+      try {
+        resolver.register(scala.collection.immutable.Stream.class);
+        resolver.register(scala.collection.immutable.Stream$.class);
+      } catch (Exception ex) {
+      }
+    }
+
+    try {
+      Class<?> arraySeqClass = Class.forName("scala.collection.immutable.ArraySeq");
+      resolver.register(arraySeqClass);
+      Class<?> arraySeqCompanionClass = Class.forName("scala.collection.immutable.ArraySeq$");
+      resolver.register(arraySeqCompanionClass);
+    } catch (ClassNotFoundException e) {
+    }
 
     // Set
     resolver.register(scala.collection.immutable.Set.class);
-    // IterableFactory
     resolver.register(scala.collection.immutable.Set$.class);
     resolver.register(scala.collection.immutable.Set.Set1.class);
     resolver.register(scala.collection.immutable.Set.Set2.class);
@@ -76,9 +88,7 @@ public class ScalaSerializers {
     resolver.register(scala.collection.immutable.Set.Set4.class);
     resolver.register(scala.collection.immutable.HashSet.class);
     resolver.register(scala.collection.immutable.TreeSet.class);
-    // SortedIterableFactory
     resolver.register(scala.collection.immutable.TreeSet$.class);
-    // IterableFactory
     resolver.register(scala.collection.immutable.HashSet$.class);
     resolver.register(scala.collection.immutable.ListSet.class);
     resolver.register(scala.collection.immutable.ListSet$.class);
@@ -102,8 +112,17 @@ public class ScalaSerializers {
     resolver.register(scala.collection.immutable.TreeMap.class);
     resolver.register(scala.collection.immutable.TreeMap$.class);
     resolver.register(scala.collection.immutable.SortedMap$.class);
-    resolver.register(scala.collection.immutable.TreeSeqMap.class);
-    resolver.register(scala.collection.immutable.TreeSeqMap$.class);
+
+    // Scala 2.13+
+    try {
+      Class<?> treeSeqMapClass = Class.forName("scala.collection.immutable.TreeSeqMap");
+      resolver.register(treeSeqMapClass);
+      Class<?> treeSeqMapCompanionClass = Class.forName("scala.collection.immutable.TreeSeqMap$");
+      resolver.register(treeSeqMapCompanionClass);
+    } catch (ClassNotFoundException e) {
+      // Scala 2.12
+    }
+
     resolver.register(scala.collection.immutable.ListMap.class);
     resolver.register(scala.collection.immutable.ListMap$.class);
     resolver.register(scala.collection.immutable.IntMap.class);
@@ -115,28 +134,71 @@ public class ScalaSerializers {
     resolver.register("scala.math.Numeric$IntIsIntegral$");
     resolver.register("scala.math.Numeric$LongIsIntegral$");
     resolver.registerSerializer(Range.Inclusive.class, new RangeSerializer(fory, Range.Inclusive.class));
-    resolver.registerSerializer(Range.Exclusive.class, new RangeSerializer(fory, Range.Exclusive.class));
-    resolver.registerSerializer(NumericRange.class, new NumericRangeSerializer<>(fory, NumericRange.class));
-    resolver.registerSerializer(NumericRange.Exclusive.class,
-      new NumericRangeSerializer<>(fory, NumericRange.Exclusive.class));
-    resolver.registerSerializer(NumericRange.Inclusive.class,
-      new NumericRangeSerializer<>(fory, NumericRange.Inclusive.class));
 
-    resolver.register(scala.collection.generic.SerializeEnd$.class);
-    resolver.register(scala.collection.generic.DefaultSerializationProxy.class);
-    resolver.register(scala.runtime.ModuleSerializationProxy.class);
+    try {
+      Class<?> exclusiveClass = Class.forName("scala.collection.immutable.Range$Exclusive");
+      resolver.registerSerializer(exclusiveClass, new RangeSerializer(fory, exclusiveClass));
+    } catch (ClassNotFoundException e) {
+    }
+
+    resolver.registerSerializer(NumericRange.class, new NumericRangeSerializer(fory, NumericRange.class));
+
+    try {
+    Class<?> numericExclusiveClass = Class.forName("scala.collection.immutable.NumericRange$Exclusive");
+    resolver.registerSerializer(numericExclusiveClass,
+    new NumericRangeSerializer(fory, numericExclusiveClass));
+    } catch (ClassNotFoundException e) {
+    }
+
+    try {
+    Class<?> numericInclusiveClass = Class.forName("scala.collection.immutable.NumericRange$Inclusive");
+    resolver.registerSerializer(numericInclusiveClass,
+    new NumericRangeSerializer(fory, numericInclusiveClass));
+    } catch (ClassNotFoundException e) {
+    }
+
+    try {
+      Class<?> serializeEndClass = Class.forName("scala.collection.generic.SerializeEnd$");
+      resolver.register(serializeEndClass);
+    } catch (ClassNotFoundException e) {
+    }
+
+    try {
+      Class<?> defaultSerializationProxyClass = Class.forName("scala.collection.generic.DefaultSerializationProxy");
+      resolver.register(defaultSerializationProxyClass);
+    } catch (ClassNotFoundException e) {
+    }
+
+    try {
+      Class<?> moduleSerializationProxyClass = Class.forName("scala.runtime.ModuleSerializationProxy");
+      resolver.register(moduleSerializationProxyClass);
+    } catch (ClassNotFoundException e) {
+    }
 
     // mutable collection types
     resolver.register(scala.collection.mutable.StringBuilder.class);
     resolver.register(scala.collection.mutable.ArrayBuffer.class);
     resolver.register(scala.collection.mutable.ArrayBuffer$.class);
-    resolver.register(scala.collection.mutable.ArraySeq.class);
-    resolver.register(scala.collection.mutable.ArraySeq$.class);
+
+    try {
+      Class<?> mutableArraySeqClass = Class.forName("scala.collection.mutable.ArraySeq");
+      resolver.register(mutableArraySeqClass);
+      Class<?> mutableArraySeqCompanionClass = Class.forName("scala.collection.mutable.ArraySeq$");
+      resolver.register(mutableArraySeqCompanionClass);
+    } catch (ClassNotFoundException e) {
+    }
+
     resolver.register(scala.collection.mutable.ListBuffer.class);
     resolver.register(scala.collection.mutable.ListBuffer$.class);
     resolver.register(scala.collection.mutable.Buffer$.class);
-    resolver.register(scala.collection.mutable.ArrayDeque.class);
-    resolver.register(scala.collection.mutable.ArrayDeque$.class);
+
+    try {
+      Class<?> arrayDequeClass = Class.forName("scala.collection.mutable.ArrayDeque");
+      resolver.register(arrayDequeClass);
+      Class<?> arrayDequeCompanionClass = Class.forName("scala.collection.mutable.ArrayDeque$");
+      resolver.register(arrayDequeCompanionClass);
+    } catch (ClassNotFoundException e) {
+    }
 
     resolver.register(scala.collection.mutable.HashSet.class);
     resolver.register(scala.collection.mutable.HashSet$.class);

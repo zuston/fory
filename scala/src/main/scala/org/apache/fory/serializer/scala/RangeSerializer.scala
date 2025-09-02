@@ -38,11 +38,13 @@ class RangeSerializer[T <: Range](fory: Fory, cls: Class[T])
     buffer.writeVarInt32(value.end)
     buffer.writeVarInt32(value.step)
   }
+
   override def read(buffer: MemoryBuffer): T = {
     val start = buffer.readVarInt32()
     val end = buffer.readVarInt32()
     val step = buffer.readVarInt32()
-    if (this.cls == classOf[Range.Exclusive]) {
+
+    if (this.cls == Class.forName("scala.collection.immutable.Range$Exclusive")) {
       Range.apply(start, end, step).asInstanceOf[T]
     } else {
       Range.inclusive(start, end, step).asInstanceOf[T]

@@ -24,7 +24,48 @@ import org.apache.fory.memory.MemoryBuffer
 import org.apache.fory.serializer.collection.CollectionLikeSerializer
 
 import java.util
-import scala.collection.{Factory, Iterable, mutable}
+import scala.collection.{Iterable, mutable}
+
+import scala.util.Try
+
+object ScalaVersionCompat {
+  type BuilderFactory[A, T] = Any 
+  
+  def addToBuilder[A, T](builder: mutable.Builder[A, T], elem: A): mutable.Builder[A, T] = {
+    Try(builder.asInstanceOf[{def addOne(elem: A): mutable.Builder[A, T]}].addOne(elem))
+      .getOrElse(builder += elem)
+  }
+  
+  def getIterableFactory[A, T <: Iterable[A]](value: T): BuilderFactory[A, T] = {
+    Try {
+      // Scala 2.13+ 
+      value.asInstanceOf[{def iterableFactory: Any}].iterableFactory
+    }.getOrElse {
+      // Scala 2.12
+      value.companion
+    }
+  }
+  
+  def getSortedIterableFactory[A, T <: Iterable[A]](value: T): BuilderFactory[A, T] = {
+    Try {
+      // Scala 2.13+
+      value.asInstanceOf[{def sortedIterableFactory: Any}].sortedIterableFactory
+    }.getOrElse {
+      // Scala 2.12
+      value.companion
+    }
+  }
+  
+  def createBuilder[A, T](factory: BuilderFactory[A, T]): mutable.Builder[A, T] = {
+    Try {
+      // Scala 2.13+ Factory
+      factory.asInstanceOf[{def newBuilder: mutable.Builder[A, T]}].newBuilder
+    }.getOrElse {
+      // Scala 2.12 CanBuildFrom
+      factory.asInstanceOf[{def apply(): mutable.Builder[A, T]}].apply()
+    }
+  }
+}
 
 /**
  * Serializer for scala collection.
@@ -57,8 +98,8 @@ abstract class AbstractScalaCollectionSerializer[A, T <: Iterable[A]](fory: Fory
   override def newCollection(buffer: MemoryBuffer): util.Collection[_] = {
     val numElements = buffer.readVarUint32()
     setNumElements(numElements)
-    val factory = fory.readRef(buffer).asInstanceOf[Factory[A, T]]
-    val builder = factory.newBuilder
+    val factory = fory.readRef(buffer).asInstanceOf[ScalaVersionCompat.BuilderFactory[A, T]]
+    val builder = ScalaVersionCompat.createBuilder(factory)
     builder.sizeHint(numElements)
     new JavaCollectionBuilder[A, T](builder)
   }
@@ -130,7 +171,7 @@ private class ListAdapter[A](coll: scala.collection.Seq[A])
 private class JavaCollectionBuilder[A, T](val builder: mutable.Builder[A, T])
   extends util.AbstractCollection[A] {
   override def add(e: A): Boolean = {
-    builder.addOne(e)
+    ScalaVersionCompat.addToBuilder(builder, e)
     true
   }
 
@@ -147,7 +188,7 @@ private class JavaCollectionBuilder[A, T](val builder: mutable.Builder[A, T])
 class ScalaCollectionSerializer[A, T <: Iterable[A]] (fory: Fory, cls: Class[T])
   extends AbstractScalaCollectionSerializer[A, T](fory, cls) {
   override def onCollectionWrite(buffer: MemoryBuffer, value: T): util.Collection[_] = {
-    val factory: Factory[A, Any] = value.iterableFactory.iterableFactory
+    val factory = ScalaVersionCompat.getIterableFactory[A, T](value)
     val adapter = new CollectionAdapter[A, T](value)
     buffer.writeVarUint32Small7(adapter.size)
     fory.writeRef(buffer, factory)
@@ -164,8 +205,16 @@ class ScalaSortedSetSerializer[A, T <: scala.collection.SortedSet[A]](fory: Fory
   extends AbstractScalaCollectionSerializer[A, T](fory, cls) {
   override def onCollectionWrite(buffer: MemoryBuffer, value: T): util.Collection[_] = {
     buffer.writeVarUint32Small7(value.size)
-    val factory = value.sortedIterableFactory.evidenceIterableFactory[Any](
-      value.ordering.asInstanceOf[Ordering[Any]])
+    val factory = Try {
+      // Scala 2.13+ 方式
+      value.asInstanceOf[{def sortedIterableFactory: Any}].sortedIterableFactory
+        .asInstanceOf[{def evidenceIterableFactory[B](ord: Ordering[B]): Any}]
+        .evidenceIterableFactory[Any](value.ordering.asInstanceOf[Ordering[Any]])
+    }.getOrElse {
+      // Scala 2.12 方式
+      value.companion.asInstanceOf[{def newCanBuildFrom[B](ord: Ordering[B]): Any}]
+        .newCanBuildFrom(value.ordering)
+    }
     fory.writeRef(buffer, factory)
     new CollectionAdapter[A, T](value)
   }
@@ -176,12 +225,13 @@ class ScalaSortedSetSerializer[A, T <: scala.collection.SortedSet[A]](fory: Fory
  *
  *
  */
-class ScalaSeqSerializer[A, T <: scala.collection.Seq[A]](fory: Fory, cls: Class[T])
-  extends AbstractScalaCollectionSerializer[A, T](fory, cls)  {
+class ScalaSeqSerializer[A, T <: Seq[A]](fory: Fory, cls: Class[T])
+  extends AbstractScalaCollectionSerializer[A, T](fory, cls) {
   override def onCollectionWrite(buffer: MemoryBuffer, value: T): util.Collection[_] = {
-    buffer.writeVarUint32Small7(value.size)
-    val factory: Factory[A, Any] = value.iterableFactory.iterableFactory
+    val factory = ScalaVersionCompat.getIterableFactory[A, T](value)
+    val adapter = new ListAdapter[A](value)
+    buffer.writeVarUint32Small7(adapter.size)
     fory.writeRef(buffer, factory)
-    new ListAdapter[Any](value)
+    adapter
   }
 }

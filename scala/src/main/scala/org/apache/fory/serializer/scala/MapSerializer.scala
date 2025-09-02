@@ -25,7 +25,36 @@ import org.apache.fory.memory.MemoryBuffer
 import org.apache.fory.serializer.collection.MapLikeSerializer
 
 import java.util
-import scala.collection.{Factory, mutable}
+import scala.collection.{mutable}
+import scala.util.Try
+
+object MapVersionCompat {
+  type MapBuilderFactory[K, V, T] = Any
+
+  def addToMapBuilder[K, V, T](builder: mutable.Builder[(K, V), T], key: K, value: V): mutable.Builder[(K, V), T] = {
+    Try(builder.asInstanceOf[{def addOne(elem: (K, V)): mutable.Builder[(K, V), T]}].addOne((key, value)))
+      .getOrElse(builder += ((key, value)))
+  }
+
+  def getMapFactory[K, V, T <: scala.collection.Map[K, V]](value: T): MapBuilderFactory[K, V, T] = {
+    Try {
+      // Scala 2.13+
+      value.asInstanceOf[{def mapFactory: Any}].mapFactory
+        .asInstanceOf[{def mapFactory[A, B]: Any}].mapFactory[Any, Any]
+    }.getOrElse {
+      // Scala 2.12
+      value.companion
+    }
+  }
+
+  def createMapBuilder[K, V, T](factory: MapBuilderFactory[K, V, T]): mutable.Builder[(K, V), T] = {
+    Try {
+      factory.asInstanceOf[{def newBuilder: mutable.Builder[(K, V), T]}].newBuilder
+    }.getOrElse {
+      factory.asInstanceOf[{def apply(): mutable.Builder[(K, V), T]}].apply()
+    }
+  }
+}
 
 /**
  * Serializer for scala map.
@@ -58,8 +87,8 @@ abstract class AbstractScalaMapSerializer[K, V, T](fory: Fory, cls: Class[T])
   override def newMap(buffer: MemoryBuffer): util.Map[_, _] = {
     val numElements = buffer.readVarUint32()
     setNumElements(numElements)
-    val factory = fory.readRef(buffer).asInstanceOf[Factory[(K, V), T]]
-    val builder = factory.newBuilder
+    val factory = fory.readRef(buffer).asInstanceOf[MapVersionCompat.MapBuilderFactory[K, V, T]]
+    val builder = MapVersionCompat.createMapBuilder(factory)
     builder.sizeHint(numElements)
     new MapBuilder[K, V, T](builder)
   }
@@ -106,7 +135,7 @@ private class MapBuilder[K, V, T](val builder: mutable.Builder[(K, V), T])
   override def entrySet(): util.Set[util.Map.Entry[K, V]] = ???
 
   override def put(key: K, value: V): V = {
-    builder.addOne((key, value))
+    MapVersionCompat.addToMapBuilder(builder, key, value)
     value
   }
 }
@@ -118,10 +147,9 @@ private class MapBuilder[K, V, T](val builder: mutable.Builder[(K, V), T])
  */
 class ScalaMapSerializer[K, V, T <: scala.collection.Map[K, V]](fory: Fory, cls: Class[T])
   extends AbstractScalaMapSerializer[K, V, T](fory, cls) {
-
   override def onMapWrite(buffer: MemoryBuffer, value: T): util.Map[_, _] = {
+    val factory = MapVersionCompat.getMapFactory[K, V, T](value)
     buffer.writeVarUint32Small7(value.size)
-    val factory = value.mapFactory.mapFactory[Any, Any].asInstanceOf[Factory[Any, Any]]
     fory.writeRef(buffer, factory)
     new MapAdapter[K, V](value)
   }
@@ -136,8 +164,16 @@ class ScalaSortedMapSerializer[K, V, T <: scala.collection.SortedMap[K, V]](fory
   extends AbstractScalaMapSerializer[K, V, T](fory, cls) {
   override def onMapWrite(buffer: MemoryBuffer, value: T): util.Map[_, _] = {
     buffer.writeVarUint32Small7(value.size)
-    val factory = value.sortedMapFactory.sortedMapFactory[Any, Any](
-      value.ordering.asInstanceOf[Ordering[Any]]).asInstanceOf[Factory[Any, Any]]
+    val factory = Try {
+      // Scala 2.13+
+      value.asInstanceOf[{def sortedMapFactory: Any}].sortedMapFactory
+        .asInstanceOf[{def sortedMapFactory[A, B](ord: Ordering[A]): Any}]
+        .sortedMapFactory[Any, Any](value.ordering.asInstanceOf[Ordering[Any]])
+    }.getOrElse {
+      // Scala 2.12
+      value.companion.asInstanceOf[{def newCanBuildFrom[A, B](ord: Ordering[A]): Any}]
+        .newCanBuildFrom(value.ordering)
+    }
     fory.writeRef(buffer, factory)
     new MapAdapter[K, V](value)
   }
